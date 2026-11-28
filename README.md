@@ -389,6 +389,15 @@ Governance deliberation on a proposed Fondament archetype or cross-project stand
 
 Default canvas for Charradissa-routed Matrix conversations with the Guilhem org agent. Used when a room is registered under `[[agents.project]]` in `charradissa.toml` and no explicit canvas is specified. Single participant (Guilhem) with the aporia modifier enabled.
 
+### `meditation.yaml` — mode: auto
+
+Structured self-correction: extract a component's design rationale, run a sealed axiomatic evaluation, and synthesize optimization proposals. Used for weekly reflection and optimization.
+
+- Participants: `moderator` (`fondament/meditation-moderator`, `thinking_budget: 4000`), `analyst` (`fondament/senior-engineer`), `evaluator` (`fondament/axiom-evaluator`, `context_seal: true`, `thinking_budget: 8000`)
+- The evaluator runs in **sealed context**: it sees only moderator whispers, never the transcript or shared graph, so it judges from the explicitly injected rationale (see `ContextBuilder::build_for_sealed`).
+- Budget: 120,000 tokens; rounds 5–10
+- Output sections: Extracted Design Rationale, Axiomatic Evaluation Findings, Optimization Proposals, Risk Classification (optional)
+
 ### `dream-session.yaml` — mode: auto (scheduled)
 
 Nightly consolidation canvas. Canvases can be **interactive** (triggered by a user message routed through Charradissa) or **scheduled** (triggered by a CronJob POSTing directly to the agent endpoint). Dream is scheduled: the `guilhem-dream` CronJob fires at 03:00 UTC daily and POSTs to `POST /trigger/dream` on the Guilhem pod.
