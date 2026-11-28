@@ -11,9 +11,9 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: builder
-    domain: fondament/developer
+    domain: fondament/discussion-engineer+builder
   - persona: adversarial
-    domain: fondament/developer
+    domain: fondament/discussion-engineer+adversarial
   - persona: human
     authority: binding
 budget:

@@ -305,7 +305,7 @@ All canvases live in `canvases/stdlib/`. They are loaded at startup by `CanvasLi
 
 Two or more agents argue opposing positions; the Moderator synthesises into a decision. No human slot.
 
-- Participants: `moderator` (fondament/tech-moderator), `builder` (fondament/developer), `adversarial` (fondament/developer)
+- Participants: `moderator` (fondament/tech-moderator), `builder` (fondament/discussion-engineer+builder), `adversarial` (fondament/discussion-engineer+adversarial)
 - Budget: 100,000 tokens (80,000 main / 15,000 consult / 5,000 whisper)
 - Rounds: 2 – 5
 - Output sections: Decision, Rationale, Risks & Mitigations
@@ -350,7 +350,7 @@ Code review council: a reviewer and a security analyst assess a merge request. H
 
 Multiple reviewers (security engineer + senior engineer) assess a code diff. No human slot.
 
-- Participants: `moderator`, `builder` (fondament/developer), `breaker` (fondament/security-analyst)
+- Participants: `moderator`, `builder` (fondament/code-reviewer), `breaker` (fondament/security-analyst)
 - Budget: 80,000 tokens (64,000 / 12,000 / 4,000)
 - Rounds: 1 – 3, single consultation turn, context window 15
 - Output sections: Review Summary, Issues Found, Recommendations

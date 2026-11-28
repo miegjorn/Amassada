@@ -12,7 +12,7 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: builder
-    domain: fondament/developer
+    domain: fondament/code-reviewer
   - persona: breaker
     domain: fondament/security-analyst
 budget:
