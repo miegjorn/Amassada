@@ -12,7 +12,7 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: developer
-    domain: fondament/developer
+    domain: fondament/discussion-engineer
   - persona: qa
     domain: fondament/qa-engineer
   - persona: human

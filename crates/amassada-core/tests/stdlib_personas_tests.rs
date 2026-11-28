@@ -4,11 +4,13 @@
 //! the raw domain string when a `fondament/...` id does not resolve, so a typo or
 //! a retired persona ships a seat with no real persona and nobody notices (#42).
 //! This test resolves every `fondament/...` participant domain in every stdlib
-//! canvas against the sibling Fondament checkout (already required by the
+//! canvas (through `resolve_persona`, so `+stance` suffixes are validated too,
+//! including that the stance definition exists) against the sibling Fondament checkout (already required by the
 //! `fondament-core` path dependency) and fails loudly on any miss.
 //!
 //! Fondament root: `$FONDAMENT_PATH` if set, else `../Fondament` next to this repo.
 
+use amassada_core::fondament::resolve_persona;
 use fondament_core::tree::DefinitionTree;
 use std::path::PathBuf;
 
@@ -21,8 +23,11 @@ fn fondament_root() -> PathBuf {
 #[test]
 fn every_stdlib_canvas_persona_resolves_in_fondament() {
     let defs = fondament_root().join("definitions");
-    let tree = DefinitionTree::load(&defs)
+    // Fail early, with a clear message, if the checkout is missing or unreadable.
+    DefinitionTree::load(&defs)
         .unwrap_or_else(|e| panic!("cannot load Fondament definitions at {}: {}", defs.display(), e));
+    let root = fondament_root();
+    let root = root.to_str().expect("utf-8 fondament path");
 
     let canvas_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../canvases/stdlib");
     let mut checked = 0usize;
@@ -46,11 +51,12 @@ fn every_stdlib_canvas_persona_resolves_in_fondament() {
                 continue;
             }
             checked += 1;
-            if tree.get(domain).is_none() {
+            if let Err(e) = resolve_persona(root, domain) {
                 dangling.push(format!(
-                    "{}: '{}'",
+                    "{}: '{}' ({})",
                     path.file_name().unwrap().to_string_lossy(),
-                    domain
+                    domain,
+                    e
                 ));
             }
         }
