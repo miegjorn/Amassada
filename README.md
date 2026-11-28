@@ -42,11 +42,11 @@ A **session** is a structured conversation between dynamically composed agents a
 - [Context and turns](#context-and-turns)
 - [Synthesis phase](#synthesis-phase)
 - [Transport trait](#transport-trait)
-- [REST API and WebSocket interface](#rest-api-and-websocket-interface)
 - [Configuration](#configuration)
 - [How Charradissa uses amassada-core](#how-charradissa-uses-amassada-core)
 - [Testing](#testing)
 - [Sibling repositories](#sibling-repositories)
+- [Archive: retired amassada-server](#archive-retired-amassada-server-retired-2026-07-04)
 
 ---
 
@@ -119,10 +119,6 @@ Pure session logic. No direct I/O. All side effects go through the `Transport` t
 - Transport trait and `LocalTransport` (`transport/`)
 
 The `charradissa` feature flag (`--features charradissa`) enables the `CharradissaTransport` implementation that lives in the Charradissa repository.
-
-### `amassada-server` (binary)
-
-A thin Axum service that wraps `amassada-core` for remote use. Provides REST endpoints for session control and a WebSocket endpoint for real-time event streaming. Default port: **7700**.
 
 ---
 
@@ -647,151 +643,16 @@ Implemented in the Charradissa repository. Enabled by building `amassada-core` w
 
 ---
 
-## REST API and WebSocket interface
-
-`amassada-server` exposes an Axum router on `0.0.0.0:{AMASSADA_PORT}` (default 7700).
-
-### `POST /sessions`
-
-Start a new session.
-
-Request body (JSON):
-
-```json
-{
-  "canvas_id": "design-session",
-  "goal": "design the auth service"
-}
-```
-
-`canvas_id` is optional. If omitted, `CanvasLibrary::select()` matches the `goal` text automatically. The response is returned immediately with 202 Accepted; the session runs asynchronously.
-
-Response:
-
-```json
-{
-  "session_id": "<uuid>",
-  "canvas_id": "design-session"
-}
-```
-
-### `GET /state`
-
-Returns the current `SessionState` as a JSON string. Example: `"Running"`.
-
-### `POST /human_input`
-
-Inject a human input event into the running session.
-
-Request body (JSON):
-
-```json
-{
-  "kind": "approve",
-  "content": ""
-}
-```
-
-Valid `kind` values: `btw`, `call`, `approve`, `reject`, `modify`. Returns 202 Accepted.
-
-### `POST /events`
-
-Accepts an externally-produced `SessionEvent` (JSON body) and publishes it onto the server's broadcast channel, fanning it out to every connected `/ws` subscriber. This is how external processes (Caissa, cursor capture, etc.) inject events into the bus without going through the session engine. Returns 202 Accepted whether or not there are active subscribers.
-
-### `POST /sessions/{id}/message`
-
-The primary production entry point. Called by Charradissa when a Matrix message arrives in a room that Amassada manages. Creates a session handle if one does not already exist for `{id}`, then dispatches a single agent turn and returns the response synchronously.
-
-**Request body (JSON):**
-
-```json
-{
-  "content": "What's the state of the Guilhem rollout?",
-  "sender": "@pierre-luc:occitan.local",
-  "room_id": "!abc123:occitan.local"
-}
-```
-
-| Field | Required | Description |
-|---|---|---|
-| `content` | yes | The message text to deliver as the user turn |
-| `sender` | yes | Matrix user ID of the sender; prepended to the context as `[sender]: content` |
-| `room_id` | no | Matrix room ID. When provided, Amassada looks up the project registry to resolve the Fondament persona and MCP scopes for the room (multi-tenant path). When absent, falls back to the canvas participant's `domain` field (org session / single-tenant path). |
-
-**Behaviour:**
-
-1. Loads the canvas library from `AMASSADA_CANVAS_DIR`; defaults to the `org-session` canvas for new sessions.
-2. Finds the first non-human canvas participant with an `endpoint` set.
-3. Resolves the domain context from Fondament (DefinitionTree → markdown scan → generic descriptor fallback).
-4. Assembles the system prompt via `build_system_prompt()` and POSTs a `TurnHttpRequest` to the participant's `endpoint`.
-5. Returns the agent's response text synchronously.
-
-**Response (JSON, 200 OK):**
-
-```json
-{
-  "text": "The Guilhem rollout is at 80% — the SYNAPSE_ADMIN_TOKEN wiring is the remaining blocker.",
-  "session_id": "<the session id from the path>"
-}
-```
-
-Error responses use the same body shape with a non-2xx status code and a human-readable `text` field describing the failure.
-
-### `GET /ws`
-
-WebSocket upgrade endpoint. On connect, the handler subscribes to the server's `broadcast::Sender<SessionEvent>` (capacity 256) and forwards each event as a JSON text frame. The connection closes when a terminal event (`SessionCompleted` or `SessionFailed`) is received, the client disconnects, or the broadcast channel itself closes. A lagged subscriber (slow consumer falling behind the channel buffer) logs a warning and continues — it does not panic or drop the connection.
-
----
-
 ## Configuration
 
-Runtime configuration is via environment variables. The one configuration file is
-the project registry (`projects.toml`), documented below.
+Runtime configuration is via environment variables read by `amassada-core`. (The `AMASSADA_PORT`, `AMASSADA_CANVAS_DIR` and `AMASSADA_PROJECTS_PATH` variables belonged to the retired server — see the archive section below.)
 
 | Variable | Default | Description |
 |---|---|---|
-| `AMASSADA_PORT` | `7700` | Port for `amassada-server` to listen on |
-| `AMASSADA_CANVAS_DIR` | `canvases/stdlib` | Directory scanned for canvas YAML files at startup |
 | `ANTHROPIC_API_KEY` | — | Required. Passed as the `x-api-key` header on every Anthropic API call. The server fails to dispatch any turn if this is unset. |
 | `FONDAMENT_PATH` | `/fondament` | Root of the Fondament definitions checkout. Critical for persona resolution — `resolve_persona()` looks for `definitions/` under this path. All canvas participants with a `domain` field depend on this being set correctly. |
 | `FARGA_URL` | — | Optional. Base URL of the Farga persistence service (e.g. `http://farga.agents.svc.cluster.local:8090`). When set, session graphs are loaded on session resume and saved on session close. Omitting this variable disables graph persistence; sessions always start with a fresh graph. |
 | `XAI_API_KEY` | — | Optional; required only when graph extraction (`graph/extractor.rs`, `EXTRACTION_MODEL`) uses a `grok*`/`xai*` model, in which case it is sent as the Bearer token to the xAI API. Unused with the default Claude extraction model — extraction then returns a dispatch error `XAI_API_KEY not set` if a Grok model is configured without it. |
-| `AMASSADA_PROJECTS_PATH` | `config/projects.toml` | Path to the project registry TOML file. The registry maps Matrix room IDs to Fondament persona IDs and MCP scope lists, enabling multi-tenant dispatch from a single Amassada instance. |
-
-### Project registry (`projects.toml`)
-
-The registry is what turns Amassada from a single Guilhem orchestrator into a
-multi-tenant runtime: it maps each project's Matrix rooms onto a Fondament persona,
-a Farga project, and an MCP scope list. It is loaded once at startup from
-`AMASSADA_PROJECTS_PATH` (default `config/projects.toml`) and is read-only at runtime —
-edit the file and restart to add a project. If the file is absent, Amassada logs a
-warning and starts with an empty registry; an empty (or whitespace-only) file is also
-valid and yields an empty registry. With no registered project, `POST /sessions/{id}/message`
-falls back to the canvas participant's `domain` field (org / single-tenant path).
-
-The file is a list of `[[projects]]` tables:
-
-```toml
-[[projects]]
-id = "example-agent"                                  # stable project id (session key, get_by_id lookups)
-fondament_persona = "fondament/projects/example-agent" # Fondament persona id, resolved against $FONDAMENT_PATH/definitions/
-matrix_rooms = ["!exampleRoomId:occitane.guilhem"]    # rooms this project answers in; room_id reverse-maps here
-farga_project = "example-agent"                        # Farga project this agent's SessionGraph reads/writes
-mcp_scopes = ["farga:read", "farga:write:example-agent"] # optional; propagated into every dispatched turn
-```
-
-| Field | Required | Description |
-|---|---|---|
-| `id` | yes | Stable project identifier. Used for `get_by_id` lookups and as the session key. |
-| `fondament_persona` | yes | Fondament persona id to resolve for this project's agent (e.g. `fondament/projects/example-agent`), resolved against `$FONDAMENT_PATH/definitions/`. |
-| `matrix_rooms` | yes | Matrix room IDs this project answers in. An incoming message's `room_id` is reverse-looked-up to this project. |
-| `farga_project` | yes | Farga project this agent reads/writes its `SessionGraph` to. |
-| `mcp_scopes` | no | Declared MCP tool scopes, propagated verbatim into every dispatched turn so the receiving agent pod can restrict itself to the declared tool set. Convention: `farga:read`, `farga:write:<project>`. Absent means no scope restriction declared — use only for org-level agents like Guilhem. |
-
-A documented starter file (format comments + a commented-out `example-agent` entry) ships at
-[`config/projects.toml`](config/projects.toml).
-
----
 
 ## How Charradissa uses amassada-core
 
@@ -847,7 +708,138 @@ Full rationale, channel diagrams, interaction primitive rules, and v2 roadmap:
 
 ---
 
-## Container image
+## Archive: retired amassada-server (retired 2026-07-04)
+
+> **Historical reference only.** Everything below describes the retired `amassada-server` binary (Axum HTTP/WS service, port 7700), its project registry and its container image. None of it exists in this repo any more; it is kept for teams migrating off the old service. Its replacement is the `occitan/amassada` Fondament skill (see the notice at the top). The server's `amassada-server` crate, `Dockerfile` and CI build were removed in commit `a02643d`.
+
+### REST API and WebSocket interface
+
+`amassada-server` exposes an Axum router on `0.0.0.0:{AMASSADA_PORT}` (default 7700).
+
+#### `POST /sessions`
+
+Start a new session.
+
+Request body (JSON):
+
+```json
+{
+  "canvas_id": "design-session",
+  "goal": "design the auth service"
+}
+```
+
+`canvas_id` is optional. If omitted, `CanvasLibrary::select()` matches the `goal` text automatically. The response is returned immediately with 202 Accepted; the session runs asynchronously.
+
+Response:
+
+```json
+{
+  "session_id": "<uuid>",
+  "canvas_id": "design-session"
+}
+```
+
+#### `GET /state`
+
+Returns the current `SessionState` as a JSON string. Example: `"Running"`.
+
+#### `POST /human_input`
+
+Inject a human input event into the running session.
+
+Request body (JSON):
+
+```json
+{
+  "kind": "approve",
+  "content": ""
+}
+```
+
+Valid `kind` values: `btw`, `call`, `approve`, `reject`, `modify`. Returns 202 Accepted.
+
+#### `POST /events`
+
+Accepts an externally-produced `SessionEvent` (JSON body) and publishes it onto the server's broadcast channel, fanning it out to every connected `/ws` subscriber. This is how external processes (Caissa, cursor capture, etc.) inject events into the bus without going through the session engine. Returns 202 Accepted whether or not there are active subscribers.
+
+#### `POST /sessions/{id}/message`
+
+The primary production entry point. Called by Charradissa when a Matrix message arrives in a room that Amassada manages. Creates a session handle if one does not already exist for `{id}`, then dispatches a single agent turn and returns the response synchronously.
+
+**Request body (JSON):**
+
+```json
+{
+  "content": "What's the state of the Guilhem rollout?",
+  "sender": "@pierre-luc:occitan.local",
+  "room_id": "!abc123:occitan.local"
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `content` | yes | The message text to deliver as the user turn |
+| `sender` | yes | Matrix user ID of the sender; prepended to the context as `[sender]: content` |
+| `room_id` | no | Matrix room ID. When provided, Amassada looks up the project registry to resolve the Fondament persona and MCP scopes for the room (multi-tenant path). When absent, falls back to the canvas participant's `domain` field (org session / single-tenant path). |
+
+**Behaviour:**
+
+1. Loads the canvas library from `AMASSADA_CANVAS_DIR`; defaults to the `org-session` canvas for new sessions.
+2. Finds the first non-human canvas participant with an `endpoint` set.
+3. Resolves the domain context from Fondament (DefinitionTree → markdown scan → generic descriptor fallback).
+4. Assembles the system prompt via `build_system_prompt()` and POSTs a `TurnHttpRequest` to the participant's `endpoint`.
+5. Returns the agent's response text synchronously.
+
+**Response (JSON, 200 OK):**
+
+```json
+{
+  "text": "The Guilhem rollout is at 80% — the SYNAPSE_ADMIN_TOKEN wiring is the remaining blocker.",
+  "session_id": "<the session id from the path>"
+}
+```
+
+Error responses use the same body shape with a non-2xx status code and a human-readable `text` field describing the failure.
+
+#### `GET /ws`
+
+WebSocket upgrade endpoint. On connect, the handler subscribes to the server's `broadcast::Sender<SessionEvent>` (capacity 256) and forwards each event as a JSON text frame. The connection closes when a terminal event (`SessionCompleted` or `SessionFailed`) is received, the client disconnects, or the broadcast channel itself closes. A lagged subscriber (slow consumer falling behind the channel buffer) logs a warning and continues — it does not panic or drop the connection.
+
+#### Project registry (`projects.toml`)
+
+The registry is what turns Amassada from a single Guilhem orchestrator into a
+multi-tenant runtime: it maps each project's Matrix rooms onto a Fondament persona,
+a Farga project, and an MCP scope list. It is loaded once at startup from
+`AMASSADA_PROJECTS_PATH` (default `config/projects.toml`) and is read-only at runtime —
+edit the file and restart to add a project. If the file is absent, Amassada logs a
+warning and starts with an empty registry; an empty (or whitespace-only) file is also
+valid and yields an empty registry. With no registered project, `POST /sessions/{id}/message`
+falls back to the canvas participant's `domain` field (org / single-tenant path).
+
+The file is a list of `[[projects]]` tables:
+
+```toml
+[[projects]]
+id = "example-agent"                                  # stable project id (session key, get_by_id lookups)
+fondament_persona = "fondament/projects/example-agent" # Fondament persona id, resolved against $FONDAMENT_PATH/definitions/
+matrix_rooms = ["!exampleRoomId:occitane.guilhem"]    # rooms this project answers in; room_id reverse-maps here
+farga_project = "example-agent"                        # Farga project this agent's SessionGraph reads/writes
+mcp_scopes = ["farga:read", "farga:write:example-agent"] # optional; propagated into every dispatched turn
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `id` | yes | Stable project identifier. Used for `get_by_id` lookups and as the session key. |
+| `fondament_persona` | yes | Fondament persona id to resolve for this project's agent (e.g. `fondament/projects/example-agent`), resolved against `$FONDAMENT_PATH/definitions/`. |
+| `matrix_rooms` | yes | Matrix room IDs this project answers in. An incoming message's `room_id` is reverse-looked-up to this project. |
+| `farga_project` | yes | Farga project this agent reads/writes its `SessionGraph` to. |
+| `mcp_scopes` | no | Declared MCP tool scopes, propagated verbatim into every dispatched turn so the receiving agent pod can restrict itself to the declared tool set. Convention: `farga:read`, `farga:write:<project>`. Absent means no scope restriction declared — use only for org-level agents like Guilhem. |
+
+A documented starter file (format comments + a commented-out `example-agent` entry) ships at
+[`config/projects.toml`](config/projects.toml).
+
+### Container image
 
 The Docker image builds from the repo root with `rust:1.90-slim` (the stdlib canvases are
 baked in at `/canvases/stdlib`):
