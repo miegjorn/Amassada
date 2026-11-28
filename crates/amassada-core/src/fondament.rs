@@ -1,3 +1,4 @@
+use fondament_core::address::CompositionAddress;
 use fondament_core::tree::DefinitionTree;
 use fondament_core::types::{ComposedPart, PartKind};
 use crate::error::{AmassadaError, Result};
@@ -22,6 +23,12 @@ pub struct ResolvedPersona {
 /// aporia preamble. Returns `Err(Config)` when the definitions tree cannot
 /// be loaded or the persona id is not found.
 ///
+/// `persona_id` may carry a stance suffix (`fondament/developer+adversarial`): the base
+/// role resolves as usual, the stance's `context` (`stances/<name>`) is appended to it, and a
+/// `PartKind::Stance` part is added. An unknown stance, multiple stances, or a malformed
+/// address is an `Err(Config)` with a descriptive message. `+aporia` (a reasoning modifier)
+/// is ignored here with a warning; declare it on the participant's `modifiers:`.
+///
 /// ## Resolution fallback chain (two-tier)
 ///
 /// This function is **tier 1** — it queries the `DefinitionTree` (YAML-based structured
@@ -41,12 +48,37 @@ pub fn resolve_persona(fondament_path: &str, persona_id: &str) -> Result<Resolve
     let tree = DefinitionTree::load(&defs_path)
         .map_err(|e| AmassadaError::Config(format!("fondament tree load failed: {}", e)))?;
 
+    // `persona_id` may be a composition address with a stance suffix, e.g.
+    // `fondament/developer+adversarial`. Resolve the base role, then append the
+    // stance definition's context (`stances/<name>`) and record a Stance part.
+    let (base_id, stance) = match persona_id.parse::<CompositionAddress>() {
+        Ok(CompositionAddress::Role { role, stance_override, modifiers }) => {
+            if !modifiers.is_empty() {
+                tracing::warn!(
+                    "persona address '{}': modifiers {:?} are ignored here; declare them on the participant (`modifiers:`)",
+                    persona_id, modifiers
+                );
+            }
+            (role, stance_override)
+        }
+        Ok(CompositionAddress::Composed { .. }) => {
+            return Err(AmassadaError::Config(format!(
+                "persona address '{}': project-composed addresses are not supported in seat domains",
+                persona_id
+            )));
+        }
+        Err(e) => {
+            return Err(AmassadaError::Config(format!("invalid persona address '{}': {}", persona_id, e)));
+        }
+    };
+    let persona_id = base_id.as_str();
+
     let def = tree.get(persona_id)
         .ok_or_else(|| AmassadaError::Config(
             format!("fondament definition '{}' not found in {}", persona_id, defs_path.display())
         ))?;
 
-    let context = def.context.clone().unwrap_or_default();
+    let mut context = def.context.clone().unwrap_or_default();
 
     // Seed collected_parts with the top-level Domain part for this persona, then
     // walk the extends chain to collect Discipline and Stance parts.
@@ -71,6 +103,26 @@ pub fn resolve_persona(fondament_path: &str, persona_id: &str) -> Result<Resolve
                 corpus_ref: None,
             });
         }
+    }
+
+    if let Some(stance) = stance {
+        let stance_id = format!("stances/{}", stance);
+        let stance_def = tree.get(&stance_id).ok_or_else(|| AmassadaError::Config(format!(
+            "stance '{}' (from '{}+{}') not found as '{}' in {}",
+            stance, persona_id, stance, stance_id, defs_path.display()
+        )))?;
+        if let Some(sc) = &stance_def.context {
+            if !context.is_empty() {
+                context.push_str("\n\n");
+            }
+            context.push_str(sc.trim_end());
+        }
+        collected_parts.push(ComposedPart {
+            kind: PartKind::Stance,
+            name: stance_id,
+            weight: 0.0,
+            corpus_ref: None,
+        });
     }
 
     Ok(ResolvedPersona { context, collected_parts })

@@ -107,7 +107,14 @@ impl SessionEngine {
         if let Some(ref fp) = self.fondament_path {
             match crate::fondament::resolve_persona(fp, domain) {
                 Ok(resolved) => return (resolved.context, resolved.collected_parts),
-                Err(e) => tracing::debug!("fondament domain '{}' not resolved ({}), using raw string", domain, e),
+                // A `fondament/...` domain is an explicit persona reference: failing to
+                // resolve it means the seat runs with no real persona (see #42), so make
+                // it visible. Free-text domains legitimately fall through at debug level.
+                Err(e) if domain.starts_with("fondament/") => tracing::warn!(
+                    "fondament persona '{}' not resolved ({}); seat falls back to the raw string",
+                    domain, e
+                ),
+                Err(e) => tracing::debug!("domain '{}' is not a fondament persona ({}), using raw string", domain, e),
             }
         }
         (domain.to_string(), vec![])
