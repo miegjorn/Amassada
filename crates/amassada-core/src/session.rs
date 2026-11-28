@@ -411,6 +411,30 @@ pub(crate) fn close_ends_session(
     forced_close || (moderator_close && current_round >= min_rounds)
 }
 
+// ── Graph helpers ─────────────────────────────────────────────────────────────
+
+/// Convert agent-proposed ops into a `GraphDelta` without any API call.
+/// Pure conversion: NewNode → new_nodes, NewEdge → new_edges, etc.
+fn proposals_to_delta(ops: Vec<ProposalOp>) -> GraphDelta {
+    let mut new_nodes = Vec::new();
+    let mut new_edges = Vec::new();
+    let mut new_vias  = Vec::new();
+    let mut updates   = Vec::new();
+
+    for op in ops {
+        match op {
+            ProposalOp::NewNode { node }                                => new_nodes.push(node),
+            ProposalOp::NewEdge { edge }                                => new_edges.push(edge),
+            ProposalOp::NewVia  { via }                                 => new_vias.push(via),
+            ProposalOp::UpdateNode { id, activation_weight, epistemic_state } => {
+                updates.push(NodeUpdate { id, activation_weight, epistemic_state });
+            }
+        }
+    }
+
+    GraphDelta { new_nodes, new_edges, new_vias, updates }
+}
+
 #[cfg(test)]
 mod close_gate_tests {
     use super::close_ends_session;
@@ -444,28 +468,4 @@ mod close_gate_tests {
         assert!(close_ends_session(false, true, 1, 5));
         assert!(close_ends_session(true, true, 1, 5));
     }
-}
-
-// ── Graph helpers ─────────────────────────────────────────────────────────────
-
-/// Convert agent-proposed ops into a `GraphDelta` without any API call.
-/// Pure conversion: NewNode → new_nodes, NewEdge → new_edges, etc.
-fn proposals_to_delta(ops: Vec<ProposalOp>) -> GraphDelta {
-    let mut new_nodes = Vec::new();
-    let mut new_edges = Vec::new();
-    let mut new_vias  = Vec::new();
-    let mut updates   = Vec::new();
-
-    for op in ops {
-        match op {
-            ProposalOp::NewNode { node }                                => new_nodes.push(node),
-            ProposalOp::NewEdge { edge }                                => new_edges.push(edge),
-            ProposalOp::NewVia  { via }                                 => new_vias.push(via),
-            ProposalOp::UpdateNode { id, activation_weight, epistemic_state } => {
-                updates.push(NodeUpdate { id, activation_weight, epistemic_state });
-            }
-        }
-    }
-
-    GraphDelta { new_nodes, new_edges, new_vias, updates }
 }
