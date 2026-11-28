@@ -98,3 +98,17 @@ async fn round_runner_threads_shared_context() {
     assert!(!result.should_close, "empty-participant round should not set should_close");
     assert!(result.agent_proposal_ops.is_empty() && result.moderator_proposal_ops.is_empty(), "no proposals expected with zero participants");
 }
+
+#[tokio::test]
+async fn session_fails_with_session_failed_on_ssrf_endpoint() {
+    let yaml = STUB_CANVAS_YAML.replace(
+        "initial_participants: []",
+        "initial_participants:\n  - persona: agent\n    endpoint: \"http://169.254.169.254\"",
+    );
+    let canvas = Canvas::from_yaml(&yaml).unwrap();
+    let transport = Arc::new(LocalTransport::new_test());
+    let mut engine = SessionEngine::new(canvas, "goal".into(), transport);
+    let err = engine.run().await.unwrap_err();
+    assert!(matches!(err, amassada_core::error::AmassadaError::Config(_)));
+    assert!(err.to_string().contains("169.254.169.254"));
+}

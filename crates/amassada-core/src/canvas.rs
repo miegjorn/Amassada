@@ -116,7 +116,21 @@ pub struct OutputSection {
 
 impl Canvas {
     pub fn from_yaml(yaml: &str) -> Result<Self> {
+        // Endpoints are NOT validated here: baked-in stdlib canvases legitimately
+        // target in-cluster agents (allowlisted via AMASSADA_ENDPOINT_ALLOWLIST).
+        // Validation runs at session start and again at dispatch.
         serde_yaml::from_str(yaml).map_err(|e| AmassadaError::CanvasParse(e.to_string()))
+    }
+
+    /// Reject any participant `endpoint` that fails the SSRF guard
+    /// (see `endpoint_guard`). Called at session start (and on canvas hot-switch); dispatch re-checks.
+    pub fn validate_endpoints(&self) -> Result<()> {
+        for p in &self.initial_participants {
+            if let Some(ep) = &p.endpoint {
+                crate::endpoint_guard::validate_endpoint(ep)?;
+            }
+        }
+        Ok(())
     }
 }
 
