@@ -107,6 +107,6 @@ impl BudgetLedger {
 
     pub fn should_warn(&self, pool: PoolName) -> Option<f32> {
         let pct = self.pool(pool).pct_remaining();
-        if pct <= 0.10 { Some(pct) } else if pct <= 0.20 { Some(pct) } else { None }
+        if pct <= 0.20 { Some(pct) } else { None }
     }
 }
