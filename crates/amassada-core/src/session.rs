@@ -339,6 +339,19 @@ impl SessionEngine {
                     "moderator CLOSE ignored in round {} (< rounds.min {})",
                     current_round, active_canvas.rounds.min
                 );
+                // Tell the moderator, otherwise it cannot know its CLOSE was a no-op.
+                if let Some(m) = participants.iter().find(|p| p.is_moderator) {
+                    let msg = crate::types::WhisperMsg {
+                        from: AgentId::new("engine"),
+                        content: format!(
+                            "[CLOSE ignored] Round {} is below this canvas's minimum of {} rounds; the session continues. Close again once round {} is reached.",
+                            current_round, active_canvas.rounds.min, active_canvas.rounds.min
+                        ),
+                        timestamp: chrono::Utc::now(),
+                    };
+                    let _ = self.transport.whisper(&m.agent_id, &msg).await;
+                    whisper_queue.enqueue(m.agent_id.clone(), msg);
+                }
             }
 
             current_round += 1;
