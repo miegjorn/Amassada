@@ -12,9 +12,9 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: builder
-    domain: fondament/senior-engineer
+    domain: fondament/developer
   - persona: breaker
-    domain: fondament/security-engineer
+    domain: fondament/security-analyst
 budget:
   total_tokens: 80000
   pools:

@@ -15,7 +15,7 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: builder
-    domain: fondament/senior-engineer
+    domain: fondament/developer
 budget:
   total_tokens: 100000
   pools:
@@ -74,7 +74,7 @@ initial_participants:
     modifiers: [aporia]
     endpoint: "http://guilhem.agents.svc.cluster.local:8080"
   - persona: builder
-    domain: fondament/senior-engineer
+    domain: fondament/developer
   # Example of complementary multi-model (Anthropic + Grok):
   # One participant uses grok-3 + endpoint for a reviewer/adversarial role.
   # Another can stay on claude (no endpoint => direct Anthropic dispatch).

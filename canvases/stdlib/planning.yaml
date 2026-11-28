@@ -11,7 +11,7 @@ initial_participants:
   - persona: moderator
     domain: fondament/tech-moderator
   - persona: builder
-    domain: fondament/senior-engineer
+    domain: fondament/developer
   - persona: human
     authority: binding
 budget:
