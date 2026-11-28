@@ -60,38 +60,41 @@ A session transcript is context. That context can be addressed as an agent in a 
 
 ## Architecture
 
-Amassada is a Cargo workspace with two crates.
+Amassada is a Cargo workspace with one crate, `amassada-core` (the `amassada-server` binary is retired — see the notice at the top).
 
 ```
 Amassada/
 ├── Cargo.toml                         workspace root
 ├── crates/
-│   ├── amassada-core/                 library — pure session logic
-│   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── canvas.rs              YAML parsing + CanvasLibrary + selector
-│   │       ├── session.rs             SessionEngine + run() entry point
-│   │       ├── round.rs               round lifecycle + RoundRunner
-│   │       ├── blocks.rs              block parser (AgentBlock + ModeratorAction)
-│   │       ├── budget.rs              BudgetLedger + pool accounting
-│   │       ├── context.rs             ContextBuilder sliding window
-│   │       ├── dispatch.rs            Anthropic API call + build_system_prompt()
-│   │       ├── moderator.rs           ModeratorExecutor
-│   │       ├── synthesis.rs           parallel artifact generation
-│   │       ├── error.rs               AmassadaError
-│   │       ├── types.rs               shared types (AgentId, SessionEvent, SessionState, …)
-│   │       ├── channels/
-│   │       │   ├── main_session.rs    broadcast transcript channel
-│   │       │   ├── consult.rs         ConsultRequest / ConsultResponse types
-│   │       │   └── whisper.rs         per-agent moderator queue
-│   │       └── transport/
-│   │           ├── mod.rs             Transport trait
-│   │           └── local.rs           LocalTransport (CLI / tests)
-│   └── amassada-server/               binary — thin Axum wrapper
+│   └── amassada-core/                 library — pure session logic
 │       └── src/
-│           ├── main.rs                router setup + env var config
-│           ├── api.rs                 REST handlers
-│           └── ws.rs                 WebSocket event stream
+│           ├── lib.rs
+│           ├── canvas.rs              YAML parsing + CanvasLibrary + selector
+│           ├── canvas_library.rs      stdlib canvases embedded at compile time
+│           ├── session.rs             SessionEngine + run() entry point
+│           ├── round.rs               round lifecycle + RoundRunner
+│           ├── blocks.rs              block parser (AgentBlock + ModeratorAction)
+│           ├── budget.rs              BudgetLedger + pool accounting
+│           ├── context.rs             ContextBuilder sliding window
+│           ├── dispatch.rs            Anthropic API call + build_system_prompt()
+│           ├── moderator.rs           ModeratorExecutor
+│           ├── synthesis.rs           parallel artifact generation
+│           ├── fondament.rs           persona resolution via fondament-core
+│           ├── farga.rs               SessionGraph persistence to Farga KV (graphs/<session_id>)
+│           ├── error.rs               AmassadaError
+│           ├── types.rs               shared types (AgentId, SessionEvent, SessionState, …)
+│           ├── graph/
+│           │   ├── mod.rs             SessionGraph — multi-layer context graph (causal/epistemic/semantic/economic), GraphDelta
+│           │   └── extractor.rs       LLM delta extraction + trajectory-conditioned scope selection
+│           ├── governance/            risk scoring, session composition, constitution checks, governance rooms
+│           ├── mission/               mission engine, envelopes, evaluator, meta, session runner
+│           ├── channels/
+│           │   ├── main_session.rs    broadcast transcript channel
+│           │   ├── consult.rs         ConsultRequest / ConsultResponse types
+│           │   └── whisper.rs         per-agent moderator queue
+│           └── transport/
+│               ├── mod.rs             Transport trait
+│               └── local.rs           LocalTransport (CLI / tests)
 └── canvases/stdlib/                   built-in canvas YAML files
 ```
 
@@ -108,6 +111,10 @@ Pure session logic. No direct I/O. All side effects go through the `Transport` t
 - Anthropic API dispatch (`dispatch.rs`)
 - Moderator action executor (`moderator.rs`)
 - Synthesis phase (`synthesis.rs`)
+- Fondament persona resolution (`fondament.rs`)
+- Multi-layer session context graph and LLM delta extraction (`graph/`), persisted to Farga (`farga.rs`)
+- Governance: risk scoring, session composition, constitution checks (`governance/`)
+- Mission lifecycle: envelopes, evaluation, session runner (`mission/`)
 - Channel primitives (`channels/`)
 - Transport trait and `LocalTransport` (`transport/`)
 
