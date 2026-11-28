@@ -1,7 +1,6 @@
 use amassada_core::governance::{
     RiskFactors, RiskScore, RiskTier, RiskWeights, TierThresholds, compute_risk_score,
-    GovernanceConfig, BudgetEnvelope, SessionComposition, check_constitution, compose_session,
-    ConstitutionViolation, address_to_participant, compose_governance_canvas,
+    GovernanceConfig, BudgetEnvelope, SessionComposition, check_constitution, compose_session, address_to_participant, compose_governance_canvas,
 };
 
 fn default_weights() -> RiskWeights {

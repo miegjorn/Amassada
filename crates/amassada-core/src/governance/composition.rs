@@ -101,13 +101,12 @@ pub fn compose_session(
 
 pub fn check_constitution(composition: &SessionComposition) -> Result<(), ConstitutionViolation> {
     match &composition.tier {
-        RiskTier::High | RiskTier::Critical => {
-            if composition.counter_session.is_none() {
+        RiskTier::High | RiskTier::Critical
+            if composition.counter_session.is_none() => {
                 return Err(ConstitutionViolation::MissingCounterSession {
                     tier: composition.tier.clone(),
                 });
             }
-        }
         _ => {}
     }
     Ok(())

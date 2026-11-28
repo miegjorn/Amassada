@@ -154,7 +154,7 @@ impl MissionEngine {
             };
             self.sessions_run.push(SessionRecord {
                 session_id: output.session_id.clone(),
-                canvas_id: canvas_id,
+                canvas_id,
                 budget_allocated: plan.budget_slice,
                 budget_spent: tokens_spent,
                 sub_objective_ids: plan.sub_objective_ids.clone(),

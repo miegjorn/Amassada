@@ -258,7 +258,7 @@ fn retrieve_follows_second_hop_vias() {
     graph.vias.push(make_via("N1", "S1", 0.8)); // hop 1: scope → S1
     graph.vias.push(make_via("S1", "S2", 0.8)); // hop 2: S1 → S2
 
-    let two_hop = graph.retrieve(&[n1.clone()], 2);
+    let two_hop = graph.retrieve(std::slice::from_ref(&n1), 2);
     assert!(
         two_hop.contains("second-hop-via-target"),
         "S2 must appear when via_hops == 2\n{}",

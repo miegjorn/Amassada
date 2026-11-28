@@ -146,7 +146,7 @@ impl CanvasLibrary {
             .map_err(|e| AmassadaError::CanvasParse(e.to_string()))?
         {
             let path = entry.map_err(|e| AmassadaError::CanvasParse(e.to_string()))?.path();
-            if path.extension().map_or(false, |e| e == "yaml" || e == "yml") {
+            if path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
                 let yaml = std::fs::read_to_string(&path)
                     .map_err(|e| AmassadaError::CanvasParse(e.to_string()))?;
                 match Canvas::from_yaml(&yaml) {

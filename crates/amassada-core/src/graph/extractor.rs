@@ -271,7 +271,7 @@ Rules:
     );
 
     let body = if EXTRACTION_MODEL.starts_with("grok") || EXTRACTION_MODEL.starts_with("xai") {
-        let xai_key = std::env::var("XAI_API_KEY").map_err(|_| AmassadaError::Dispatch("XAI_API_KEY not set".into()))?;
+        let _xai_key = std::env::var("XAI_API_KEY").map_err(|_| AmassadaError::Dispatch("XAI_API_KEY not set".into()))?;
         serde_json::json!({
             "model": EXTRACTION_MODEL,
             "max_tokens": 1024,
