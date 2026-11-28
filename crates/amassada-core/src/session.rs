@@ -117,6 +117,14 @@ impl SessionEngine {
         // Use a local mutable canvas so hot-switch mid-session is possible
         let mut active_canvas = self.canvas.clone();
 
+        // SSRF guard: fail the session before any event/network activity.
+        if let Err(e) = active_canvas.validate_endpoints() {
+            let _ = self.transport.broadcast(&SessionEvent::SessionFailed {
+                reason: e.to_string(),
+            }).await;
+            return Err(e);
+        }
+
         self.transport.broadcast(&SessionEvent::SessionStarted {
             canvas_id: active_canvas.id.clone(),
             goal: self.goal.clone(),
@@ -256,6 +264,12 @@ impl SessionEngine {
             // Apply canvas hot-switch if requested
             if let Some(new_canvas_id) = result.canvas_switch {
                 if let Some(new_canvas) = self.canvas_library.get(&new_canvas_id) {
+                    if let Err(e) = new_canvas.validate_endpoints() {
+                        let _ = self.transport.broadcast(&SessionEvent::SessionFailed {
+                            reason: e.to_string(),
+                        }).await;
+                        return Err(e);
+                    }
                     active_canvas = new_canvas.clone();
                     // Re-initialize participants from new canvas with domain resolution
                     participants = active_canvas.initial_participants.iter()

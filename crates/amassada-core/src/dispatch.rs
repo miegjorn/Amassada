@@ -172,7 +172,13 @@ pub struct TurnHttpResponse {
 /// Dispatch a turn to an external agent endpoint instead of calling Anthropic directly.
 /// The endpoint must accept POST /turn with TurnHttpRequest body, return TurnHttpResponse.
 pub async fn dispatch_to_endpoint(endpoint_url: &str, req: TurnRequest) -> Result<TurnResponse> {
-    let client = reqwest::Client::new();
+    // SSRF guard: validate before any network call; never follow redirects
+    // (a redirect could bounce an allowed host to an internal address).
+    crate::endpoint_guard::validate_endpoint(endpoint_url)?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| AmassadaError::Dispatch(format!("http client: {}", e)))?;
     let turn_url = format!("{}/turn", endpoint_url.trim_end_matches('/'));
     let body = TurnHttpRequest {
         system_prompt: req.system_prompt.clone(),

@@ -8,6 +8,7 @@ pub mod canvas_library;
 pub mod channels;
 pub mod context;
 pub mod dispatch;
+pub mod endpoint_guard;
 pub mod error;
 pub mod governance;
 pub mod moderator;
