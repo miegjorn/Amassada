@@ -755,6 +755,7 @@ the project registry (`projects.toml`), documented below.
 | `ANTHROPIC_API_KEY` | — | Required. Passed as the `x-api-key` header on every Anthropic API call. The server fails to dispatch any turn if this is unset. |
 | `FONDAMENT_PATH` | `/fondament` | Root of the Fondament definitions checkout. Critical for persona resolution — `resolve_persona()` looks for `definitions/` under this path. All canvas participants with a `domain` field depend on this being set correctly. |
 | `FARGA_URL` | — | Optional. Base URL of the Farga persistence service (e.g. `http://farga.agents.svc.cluster.local:8090`). When set, session graphs are loaded on session resume and saved on session close. Omitting this variable disables graph persistence; sessions always start with a fresh graph. |
+| `XAI_API_KEY` | — | Optional; required only when graph extraction (`graph/extractor.rs`, `EXTRACTION_MODEL`) uses a `grok*`/`xai*` model, in which case it is sent as the Bearer token to the xAI API. Unused with the default Claude extraction model — extraction then returns a dispatch error `XAI_API_KEY not set` if a Grok model is configured without it. |
 | `AMASSADA_PROJECTS_PATH` | `config/projects.toml` | Path to the project registry TOML file. The registry maps Matrix room IDs to Fondament persona IDs and MCP scope lists, enabling multi-tenant dispatch from a single Amassada instance. |
 
 ### Project registry (`projects.toml`)
