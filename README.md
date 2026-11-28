@@ -151,8 +151,9 @@ Running
        ├─ moderator emits [REQUEST_APPROVAL] ─> AwaitingApproval
        │     ├─ human approves or rejects       ─> Running
        │     └─ human modifies guidance         ─> Running
-       ├─ moderator emits [CLOSE], or
-       │  current_round >= canvas.rounds.min and should_close
+       ├─ moderator emits [CLOSE] and current_round >= canvas.rounds.min
+       │  (a CLOSE in an earlier round is ignored), or
+       │  the main-session budget is exhausted (always closes)
        └─>  Synthesizing
 
 Synthesizing
@@ -264,7 +265,7 @@ consultation:
 
 ```yaml
 rounds:
-  min: 2                    # session cannot close before this round
+  min: 2                    # a moderator [CLOSE] is ignored until this round (current_round >= min)
   max: 8                    # hard upper bound — engine stops here regardless
   convergence_modifier: 0.7 # hint to Moderator (advisory only)
   context_window: 25        # how many past TurnRecords appear in build_context()

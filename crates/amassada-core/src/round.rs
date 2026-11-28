@@ -25,7 +25,11 @@ pub struct RoundRunner<'a> {
 }
 
 pub struct RoundResult {
+    /// The moderator asked to close. Advisory until `rounds.min` is reached:
+    /// see `session::close_ends_session`.
     pub should_close: bool,
+    /// The session must end regardless of `rounds.min` (main-session budget exhausted).
+    pub forced_close: bool,
     pub approval_requested: Option<String>,
     pub canvas_switch: Option<String>,
     /// Graph proposals from non-moderator agents in this round.
@@ -41,6 +45,7 @@ impl<'a> RoundRunner<'a> {
     pub async fn run(&mut self, shared_context: Option<String>) -> Result<RoundResult> {
         let mut result = RoundResult {
             should_close: false,
+            forced_close: false,
             approval_requested: None,
             canvas_switch: None,
             agent_proposal_ops: vec![],
@@ -205,7 +210,7 @@ impl<'a> RoundRunner<'a> {
 
             if self.budget.charge(PoolName::MainSession, tokens_used).is_err() {
                 tracing::warn!("main_session budget exhausted, forcing close");
-                result.should_close = true;
+                result.forced_close = true;
                 break;
             }
 
