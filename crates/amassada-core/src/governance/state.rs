@@ -17,7 +17,7 @@ pub enum GovernanceSessionState {
     },
     Active {
         composition: SessionComposition,
-        rooms: GovernanceRoomSet,
+        rooms: Box<GovernanceRoomSet>,
     },
 }
 
@@ -48,7 +48,7 @@ pub fn init_governance_state(
 
     GovernanceSessionState::Active {
         composition,
-        rooms: GovernanceRoomSet { primary, counter },
+        rooms: Box::new(GovernanceRoomSet { primary, counter }),
     }
 }
 

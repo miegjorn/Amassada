@@ -99,6 +99,14 @@ impl BudgetLedger {
         Ok(())
     }
 
+    /// Canvas-level total token budget this ledger was created with.
+    pub fn total(&self) -> u32 { self.total }
+
+    /// Tokens consumed across all pools.
+    pub fn total_consumed(&self) -> u32 {
+        self.main_session.consumed + self.consultations.consumed + self.mod_whisper.consumed
+    }
+
     pub fn state(&self, pool: PoolName) -> PoolState { self.pool(pool).state() }
 
     pub fn all_states(&self) -> (PoolState, PoolState, PoolState) {

@@ -12,7 +12,7 @@ use crate::graph::{extract_delta, select_scope_from_response, GraphDelta, NodeId
 use crate::round::RoundRunner;
 use crate::synthesis::synthesize_artifacts;
 use crate::transport::Transport;
-use crate::types::{ActiveParticipant, AgentId, SessionEvent, SessionOutput, SessionState};
+use crate::types::{ActiveParticipant, AgentId, SessionEvent, SessionOutput};
 
 pub struct SessionEngine {
     pub session_id: String,
@@ -162,7 +162,6 @@ impl SessionEngine {
         let mut context_builder = ContextBuilder::new(active_canvas.rounds.context_window);
         let mut whisper_queue = WhisperQueue::new();
 
-        let mut state = SessionState::Running;
         let mut current_round = 1u32;
         // Trajectory-conditioned scope for the round about to run, carried
         // forward from the PREVIOUS round's response (see
@@ -173,7 +172,7 @@ impl SessionEngine {
         // Frontier-flag selection below.
         let mut next_scope_ids: Option<Vec<NodeId>> = None;
 
-        while !state.is_terminal() && current_round <= active_canvas.rounds.max {
+        while current_round <= active_canvas.rounds.max {
             // Skip shared_context only when the graph is genuinely empty (new
             // session, graph.version == 0).  For resumed sessions graph.version > 0
             // on entry, so round 1 of a resumed session must still receive the
@@ -296,19 +295,28 @@ impl SessionEngine {
                 }
             }
 
-            if let Some(_reason) = result.approval_requested {
-                state = SessionState::AwaitingApproval;
+            if let Some(reason) = result.approval_requested {
                 // Wait for human input (simplified — polling)
                 loop {
                     if let Some(input) = self.transport.recv_human().await {
                         match input.kind {
-                            crate::types::HumanInputKind::Approve => {
-                                state = SessionState::Running;
-                                break;
-                            }
+                            crate::types::HumanInputKind::Approve => break,
                             crate::types::HumanInputKind::Reject => {
-                                // Re-notify moderator in next round
-                                state = SessionState::Running;
+                                // Re-notify the moderator in the next round: previously a
+                                // rejection resumed the session indistinguishably from an
+                                // approval, so the moderator never learned it was refused.
+                                if let Some(m) = participants.iter().find(|p| p.is_moderator) {
+                                    let msg = crate::types::WhisperMsg {
+                                        from: AgentId::new("human"),
+                                        content: format!(
+                                            "[APPROVAL REJECTED] The human rejected your approval request ({}). {}",
+                                            reason, input.content
+                                        ),
+                                        timestamp: chrono::Utc::now(),
+                                    };
+                                    let _ = self.transport.whisper(&m.agent_id, &msg).await;
+                                    whisper_queue.enqueue(m.agent_id.clone(), msg);
+                                }
                                 break;
                             }
                             _ => {}
@@ -325,7 +333,6 @@ impl SessionEngine {
         }
 
         // Synthesis phase
-        state = SessionState::Synthesizing;
         self.transport.broadcast(&SessionEvent::SynthesisStarted).await?;
 
         let artifacts = synthesize_artifacts(
@@ -349,10 +356,7 @@ impl SessionEngine {
             canvas_id: active_canvas.id.clone(),
             goal: self.goal.clone(),
             artifacts,
-            total_tokens: 0, // Known gap: token aggregation from the budget ledger is not yet
-                             // implemented. BudgetLedger tracks per-pool consumption internally
-                             // but SessionOutput has no path to read it out. This field is
-                             // always 0 in production until that plumbing is added.
+            total_tokens: budget.total_consumed(),
         };
 
         self.transport.emit_output(&output).await?;
@@ -364,7 +368,6 @@ impl SessionEngine {
             farga::save_graph(base_url, &self.session_id, &self.graph).await;
         }
 
-        let _ = state; // state variable used for AwaitingApproval tracking
         Ok(output)
     }
 }

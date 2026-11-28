@@ -33,3 +33,15 @@ fn pct_remaining_is_correct() {
     let state = b.state(PoolName::MainSession);
     assert_eq!(state.pct_remaining, 0.0);
 }
+
+#[test]
+fn total_and_total_consumed_aggregate_across_pools() {
+    let mut b = BudgetLedger::new(100_000, 80_000, 15_000, 5_000);
+    assert_eq!(b.total(), 100_000);
+    assert_eq!(b.total_consumed(), 0);
+    b.charge(PoolName::MainSession, 10_000).unwrap();
+    b.charge(PoolName::Consultations, 2_000).unwrap();
+    b.charge(PoolName::ModWhisper, 500).unwrap();
+    assert_eq!(b.total_consumed(), 12_500);
+    assert_eq!(b.total(), 100_000);
+}
