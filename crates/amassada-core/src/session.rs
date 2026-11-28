@@ -326,8 +326,33 @@ impl SessionEngine {
                 }
             }
 
-            if (result.should_close || current_round >= active_canvas.rounds.min)
-                && result.should_close { break; }
+            if close_ends_session(
+                result.should_close,
+                result.forced_close,
+                current_round,
+                active_canvas.rounds.min,
+            ) {
+                break;
+            }
+            if result.should_close {
+                tracing::info!(
+                    "moderator CLOSE ignored in round {} (< rounds.min {})",
+                    current_round, active_canvas.rounds.min
+                );
+                // Tell the moderator, otherwise it cannot know its CLOSE was a no-op.
+                if let Some(m) = participants.iter().find(|p| p.is_moderator) {
+                    let msg = crate::types::WhisperMsg {
+                        from: AgentId::new("engine"),
+                        content: format!(
+                            "[CLOSE ignored] Round {} is below this canvas's minimum of {} rounds; the session continues. Close again once round {} is reached.",
+                            current_round, active_canvas.rounds.min, active_canvas.rounds.min
+                        ),
+                        timestamp: chrono::Utc::now(),
+                    };
+                    let _ = self.transport.whisper(&m.agent_id, &msg).await;
+                    whisper_queue.enqueue(m.agent_id.clone(), msg);
+                }
+            }
 
             current_round += 1;
         }
@@ -372,6 +397,20 @@ impl SessionEngine {
     }
 }
 
+/// Whether the round that just finished ends the session.
+///
+/// A moderator CLOSE only takes effect once `current_round >= rounds.min`
+/// (a canvas's `min` is "session cannot close before this round"). A forced
+/// close (budget exhaustion) always ends the session.
+pub(crate) fn close_ends_session(
+    moderator_close: bool,
+    forced_close: bool,
+    current_round: u32,
+    min_rounds: u32,
+) -> bool {
+    forced_close || (moderator_close && current_round >= min_rounds)
+}
+
 // ── Graph helpers ─────────────────────────────────────────────────────────────
 
 /// Convert agent-proposed ops into a `GraphDelta` without any API call.
@@ -394,4 +433,39 @@ fn proposals_to_delta(ops: Vec<ProposalOp>) -> GraphDelta {
     }
 
     GraphDelta { new_nodes, new_edges, new_vias, updates }
+}
+
+#[cfg(test)]
+mod close_gate_tests {
+    use super::close_ends_session;
+
+    #[test]
+    fn close_before_min_is_ignored() {
+        assert!(!close_ends_session(true, false, 1, 3));
+        assert!(!close_ends_session(true, false, 2, 3));
+    }
+
+    #[test]
+    fn close_at_or_after_min_ends_session() {
+        assert!(close_ends_session(true, false, 3, 3));
+        assert!(close_ends_session(true, false, 5, 3));
+    }
+
+    #[test]
+    fn no_close_never_ends_session() {
+        assert!(!close_ends_session(false, false, 9, 3));
+    }
+
+    #[test]
+    fn min_zero_or_one_keeps_previous_behaviour() {
+        // Canvases with min <= 1 close on the first moderator CLOSE, as before.
+        assert!(close_ends_session(true, false, 1, 0));
+        assert!(close_ends_session(true, false, 1, 1));
+    }
+
+    #[test]
+    fn forced_close_overrides_min() {
+        assert!(close_ends_session(false, true, 1, 5));
+        assert!(close_ends_session(true, true, 1, 5));
+    }
 }

@@ -86,7 +86,10 @@ pub struct ConsultationConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoundsConfig {
+    /// A moderator `[CLOSE]` is ignored until this round has completed
+    /// (`current_round >= min`). Budget exhaustion still ends the session sooner.
     pub min: u32,
+    /// Hard upper bound; the engine stops here regardless.
     pub max: u32,
     pub convergence_modifier: f32,
     pub context_window: usize,
