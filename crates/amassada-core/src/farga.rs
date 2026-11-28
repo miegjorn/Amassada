@@ -30,6 +30,20 @@ fn encode_path_segment(s: &str) -> String {
         .collect()
 }
 
+/// Render an error with its full `source()` chain, e.g.
+/// `error sending request for url (...): client error (Connect): tcp connect error: Connection refused (os error 111)`.
+/// A bare `reqwest::Error` Display hides the root cause (refused, DNS, reset, TLS, timeout).
+pub(crate) fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        src = s.source();
+    }
+    out
+}
+
 /// PUT the SessionGraph into Farga's KV store at `graphs/<session_id>`.
 ///
 /// On any error the problem is logged and the function returns normally so
@@ -63,7 +77,7 @@ pub async fn save_graph(base_url: &str, session_id: &str, graph: &SessionGraph) 
             );
         }
         Err(e) => {
-            tracing::warn!("farga: PUT {} failed: {} (non-fatal)", url, e);
+            tracing::warn!("farga: PUT {} failed: {} (non-fatal)", url, error_chain(&e));
         }
     }
 }
@@ -84,7 +98,7 @@ pub async fn load_graph(base_url: &str, session_id: &str) -> Option<SessionGraph
     let resp = match client.get(&url).send().await {
         Ok(r) => r,
         Err(e) => {
-            tracing::warn!("farga: GET {} failed: {} (non-fatal)", url, e);
+            tracing::warn!("farga: GET {} failed: {} (non-fatal)", url, error_chain(&e));
             return None;
         }
     };
@@ -106,7 +120,7 @@ pub async fn load_graph(base_url: &str, session_id: &str) -> Option<SessionGraph
     let json: serde_json::Value = match resp.json().await {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!("farga: failed to parse GET response: {} (non-fatal)", e);
+            tracing::warn!("farga: failed to parse GET response: {} (non-fatal)", error_chain(&e));
             return None;
         }
     };
@@ -153,5 +167,75 @@ mod tests {
     #[test]
     fn encode_path_segment_leaves_plain_ids_unchanged() {
         assert_eq!(encode_path_segment("session-uuid-1234"), "session-uuid-1234");
+    }
+
+    // ── error chain logging (#50) ────────────────────────────────────────────
+
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct LogBuf(Arc<Mutex<Vec<u8>>>);
+    impl Write for LogBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl LogBuf {
+        fn text(&self) -> String { String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned() }
+    }
+
+    /// A base URL on localhost where nothing is listening (connection refused).
+    fn closed_port_url() -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        format!("http://127.0.0.1:{}", port)
+    }
+
+    fn capture_logs() -> (LogBuf, tracing::subscriber::DefaultGuard) {
+        let buf = LogBuf::default();
+        let w = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_writer(move || w.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish();
+        (buf, tracing::subscriber::set_default(sub))
+    }
+
+    #[test]
+    fn error_chain_includes_every_source() {
+        #[derive(Debug)]
+        struct Inner;
+        impl std::fmt::Display for Inner { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "root cause") } }
+        impl std::error::Error for Inner {}
+        #[derive(Debug)]
+        struct Outer(Inner);
+        impl std::fmt::Display for Outer { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "top level") } }
+        impl std::error::Error for Outer { fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) } }
+        assert_eq!(error_chain(&Outer(Inner)), "top level: root cause");
+    }
+
+    #[tokio::test]
+    async fn save_graph_failure_logs_root_cause() {
+        let (buf, _guard) = capture_logs();
+        save_graph(&closed_port_url(), "s1", &SessionGraph::new("s1")).await;
+        let log = buf.text();
+        assert!(log.contains("farga: PUT"), "log: {log}");
+        // The top-level reqwest message alone is "error sending request for url (...)";
+        // the connection-refused root cause must also be present.
+        assert!(log.to_lowercase().contains("refused"), "root cause missing from log: {log}");
+    }
+
+    #[tokio::test]
+    async fn load_graph_failure_logs_root_cause() {
+        let (buf, _guard) = capture_logs();
+        assert!(load_graph(&closed_port_url(), "s1").await.is_none());
+        let log = buf.text();
+        assert!(log.contains("farga: GET"), "log: {log}");
+        assert!(log.to_lowercase().contains("refused"), "root cause missing from log: {log}");
     }
 }
