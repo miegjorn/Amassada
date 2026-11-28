@@ -402,12 +402,8 @@ fn parse_via_type_str(s: &str) -> ViaType {
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 fn extract_param(line: &str, prefix: &str) -> Option<String> {
-    if line.starts_with(prefix) {
-        let inner = line[prefix.len()..].trim_end_matches(']');
-        Some(inner.trim().to_string())
-    } else {
-        None
-    }
+    line.strip_prefix(prefix)
+        .map(|rest| rest.trim_end_matches(']').trim().to_string())
 }
 
 fn collect_until_next_block(lines: &[&str], start: usize) -> String {

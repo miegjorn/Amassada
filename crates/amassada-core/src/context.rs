@@ -69,4 +69,6 @@ impl ContextBuilder {
     }
 
     pub fn len(&self) -> usize { self.transcript.len() }
+
+    pub fn is_empty(&self) -> bool { self.transcript.is_empty() }
 }

@@ -19,7 +19,7 @@ impl ModeratorExecutor {
     pub fn execute(
         &self,
         actions: Vec<ModeratorAction>,
-        participants: &mut Vec<ActiveParticipant>,
+        participants: &mut [ActiveParticipant],
         budget: &mut BudgetLedger,
         whisper_queue: &mut WhisperQueue,
     ) -> ExecutionResult {
