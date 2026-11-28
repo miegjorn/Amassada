@@ -318,9 +318,8 @@ impl SessionEngine {
                 }
             }
 
-            if result.should_close || current_round >= active_canvas.rounds.min {
-                if result.should_close { break; }
-            }
+            if (result.should_close || current_round >= active_canvas.rounds.min)
+                && result.should_close { break; }
 
             current_round += 1;
         }

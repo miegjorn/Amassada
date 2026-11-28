@@ -19,3 +19,9 @@ impl WhisperQueue {
             .unwrap_or_default()
     }
 }
+
+impl Default for WhisperQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}

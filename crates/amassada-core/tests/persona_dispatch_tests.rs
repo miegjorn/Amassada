@@ -1,4 +1,4 @@
-use amassada_core::fondament::{resolve_persona, ResolvedPersona};
+use amassada_core::fondament::resolve_persona;
 use fondament_core::types::PartKind;
 use std::io::Write;
 use tempfile::TempDir;

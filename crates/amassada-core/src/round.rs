@@ -203,7 +203,7 @@ impl<'a> RoundRunner<'a> {
                 tokens_used,
             };
 
-            if let Err(_) = self.budget.charge(PoolName::MainSession, tokens_used) {
+            if self.budget.charge(PoolName::MainSession, tokens_used).is_err() {
                 tracing::warn!("main_session budget exhausted, forcing close");
                 result.should_close = true;
                 break;
@@ -329,9 +329,9 @@ impl<'a> RoundRunner<'a> {
                             self.whisper_queue.enqueue(agent_id.clone(), reply);
 
                             // Charge consultation tokens against the session budget.
-                            if let Err(_) = self.budget.charge(
+                            if self.budget.charge(
                                 PoolName::MainSession, response.tokens_used,
-                            ) {
+                            ).is_err() {
                                 tracing::warn!(
                                     "consultation token charge failed (budget exhausted) for {} → {}",
                                     agent_id, to
@@ -524,7 +524,7 @@ mod tests {
     /// string containing "session-node".
     #[test]
     fn aporia_preamble_includes_frontier_nodes() {
-        use crate::graph::{GraphDelta as ExtractorDelta, Node, NodeId, NodeType};
+        use crate::graph::{Node, NodeId, NodeType};
         use crate::graph::extractor::GraphDelta;
         use fondament_core::resolver::build_aporia_preamble;
         use fondament_core::types::{ComposedPart, PartKind};
