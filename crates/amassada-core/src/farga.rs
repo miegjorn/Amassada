@@ -44,11 +44,57 @@ pub(crate) fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
+/// Default connect timeout for Farga calls. Farga is in-cluster, so a healthy connect is
+/// milliseconds; 3 s tolerates a busy node without stalling a session.
+pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 3;
+/// Default total request timeout. The payload is one JSON graph; 10 s is generous for a
+/// healthy Farga and short enough that a hung one cannot stall a session's end or resume.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 10;
+pub const CONNECT_TIMEOUT_ENV: &str = "AMASSADA_FARGA_CONNECT_TIMEOUT_SECS";
+pub const TIMEOUT_ENV: &str = "AMASSADA_FARGA_TIMEOUT_SECS";
+
+/// Parse a positive whole number of seconds; anything else (unset is fine) falls back to
+/// `default`, warning when a value was provided but unusable.
+pub(crate) fn parse_secs(raw: Option<&str>, default: u64, var: &str) -> u64 {
+    match raw.map(str::trim) {
+        None | Some("") => default,
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if n > 0 => n,
+            _ => {
+                tracing::warn!("{}='{}' is not a positive integer; using default {}s", var, v, default);
+                default
+            }
+        },
+    }
+}
+
+/// HTTP client for Farga calls with explicit connect + total timeouts.
+pub(crate) fn client_with(connect: std::time::Duration, total: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .timeout(total)
+        .build()
+        .unwrap_or_else(|e| {
+            tracing::warn!("farga: could not build HTTP client with timeouts ({}); using defaults", error_chain(&e));
+            reqwest::Client::new()
+        })
+}
+
+fn default_client() -> reqwest::Client {
+    let connect = parse_secs(std::env::var(CONNECT_TIMEOUT_ENV).ok().as_deref(), DEFAULT_CONNECT_TIMEOUT_SECS, CONNECT_TIMEOUT_ENV);
+    let total = parse_secs(std::env::var(TIMEOUT_ENV).ok().as_deref(), DEFAULT_TIMEOUT_SECS, TIMEOUT_ENV);
+    client_with(std::time::Duration::from_secs(connect), std::time::Duration::from_secs(total))
+}
+
 /// PUT the SessionGraph into Farga's KV store at `graphs/<session_id>`.
 ///
 /// On any error the problem is logged and the function returns normally so
 /// the caller is not interrupted.
 pub async fn save_graph(base_url: &str, session_id: &str, graph: &SessionGraph) {
+    save_graph_with(&default_client(), base_url, session_id, graph).await
+}
+
+pub(crate) async fn save_graph_with(client: &reqwest::Client, base_url: &str, session_id: &str, graph: &SessionGraph) {
     let value = match serde_json::to_value(graph) {
         Ok(v) => v,
         Err(e) => {
@@ -63,7 +109,6 @@ pub async fn save_graph(base_url: &str, session_id: &str, graph: &SessionGraph) 
         encode_path_segment(session_id)
     );
     let body = serde_json::json!({ "value": value });
-    let client = reqwest::Client::new();
 
     match client.put(&url).json(&body).send().await {
         Ok(resp) if resp.status().is_success() => {
@@ -88,13 +133,16 @@ pub async fn save_graph(base_url: &str, session_id: &str, graph: &SessionGraph) 
 /// 404 → treated as "not found" (first run for this session), returns `None`.
 /// Any other error → logged, returns `None`.
 pub async fn load_graph(base_url: &str, session_id: &str) -> Option<SessionGraph> {
+    load_graph_with(&default_client(), base_url, session_id).await
+}
+
+pub(crate) async fn load_graph_with(client: &reqwest::Client, base_url: &str, session_id: &str) -> Option<SessionGraph> {
     let url = format!(
         "{}/kv/graphs/{}",
         base_url.trim_end_matches('/'),
         encode_path_segment(session_id)
     );
 
-    let client = reqwest::Client::new();
     let resp = match client.get(&url).send().await {
         Ok(r) => r,
         Err(e) => {
@@ -237,5 +285,65 @@ mod tests {
         let log = buf.text();
         assert!(log.contains("farga: GET"), "log: {log}");
         assert!(log.to_lowercase().contains("refused"), "root cause missing from log: {log}");
+    }
+
+    // ── timeouts (#52) ───────────────────────────────────────────────────────
+
+    #[test]
+    fn parse_secs_uses_default_for_unset_blank_zero_and_garbage() {
+        assert_eq!(parse_secs(None, 7, "X"), 7);
+        assert_eq!(parse_secs(Some(""), 7, "X"), 7);
+        assert_eq!(parse_secs(Some("  "), 7, "X"), 7);
+        assert_eq!(parse_secs(Some("0"), 7, "X"), 7);
+        assert_eq!(parse_secs(Some("-3"), 7, "X"), 7);
+        assert_eq!(parse_secs(Some("abc"), 7, "X"), 7);
+    }
+
+    #[test]
+    fn parse_secs_accepts_positive_override() {
+        assert_eq!(parse_secs(Some("25"), 7, "X"), 25);
+        assert_eq!(parse_secs(Some(" 4 "), 7, "X"), 4);
+    }
+
+    /// A server that accepts connections and never answers.
+    async fn hanging_server_url() -> (String, tokio::task::JoinHandle<()>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let h = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = l.accept().await {
+                held.push(sock); // keep open, never respond
+            }
+        });
+        (url, h)
+    }
+
+    #[tokio::test]
+    async fn save_graph_times_out_instead_of_hanging() {
+        let (buf, _guard) = capture_logs();
+        let (url, server) = hanging_server_url().await;
+        let client = client_with(std::time::Duration::from_millis(200), std::time::Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            save_graph_with(&client, &url, "s1", &SessionGraph::new("s1")),
+        ).await.expect("save_graph must return on its own, not hang");
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert!(buf.text().to_lowercase().contains("timed out"), "log: {}", buf.text());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn load_graph_times_out_instead_of_hanging() {
+        let (buf, _guard) = capture_logs();
+        let (url, server) = hanging_server_url().await;
+        let client = client_with(std::time::Duration::from_millis(200), std::time::Duration::from_millis(300));
+        let got = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            load_graph_with(&client, &url, "s1"),
+        ).await.expect("load_graph must return on its own, not hang");
+        assert!(got.is_none());
+        assert!(buf.text().to_lowercase().contains("timed out"), "log: {}", buf.text());
+        server.abort();
     }
 }
