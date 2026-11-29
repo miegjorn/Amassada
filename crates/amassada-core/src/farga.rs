@@ -86,15 +86,38 @@ fn default_client() -> reqwest::Client {
     client_with(std::time::Duration::from_secs(connect), std::time::Duration::from_secs(total))
 }
 
+/// Environment variable carrying the Farga write token (same contract as
+/// `caissa_core::farga_auth`): unset or blank means no `Authorization` header.
+pub const ENV_TOKEN: &str = "FARGA_AUTH_TOKEN";
+
+fn clean_token(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// The configured Farga write token, if the env var is set to a non-blank value.
+/// Read in the embedding process (Charradissa, Caissa), which receives it from the chart.
+fn auth_token() -> Option<String> {
+    clean_token(std::env::var(ENV_TOKEN).ok().as_deref())
+}
+
+/// Attach `Authorization: Bearer <token>` when a token is given. `reqwest` marks the header
+/// sensitive, so it is redacted from `Debug` output; the token is never logged here.
+fn authorize(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
+    match clean_token(token) {
+        Some(t) => req.bearer_auth(t),
+        None => req,
+    }
+}
+
 /// PUT the SessionGraph into Farga's KV store at `graphs/<session_id>`.
 ///
 /// On any error the problem is logged and the function returns normally so
 /// the caller is not interrupted.
 pub async fn save_graph(base_url: &str, session_id: &str, graph: &SessionGraph) {
-    save_graph_with(&default_client(), base_url, session_id, graph).await
+    save_graph_with(&default_client(), auth_token().as_deref(), base_url, session_id, graph).await
 }
 
-pub(crate) async fn save_graph_with(client: &reqwest::Client, base_url: &str, session_id: &str, graph: &SessionGraph) {
+pub(crate) async fn save_graph_with(client: &reqwest::Client, token: Option<&str>, base_url: &str, session_id: &str, graph: &SessionGraph) {
     let value = match serde_json::to_value(graph) {
         Ok(v) => v,
         Err(e) => {
@@ -110,15 +133,21 @@ pub(crate) async fn save_graph_with(client: &reqwest::Client, base_url: &str, se
     );
     let body = serde_json::json!({ "value": value });
 
-    match client.put(&url).json(&body).send().await {
+    match authorize(client.put(&url), token).json(&body).send().await {
         Ok(resp) if resp.status().is_success() => {
             tracing::debug!("farga: saved SessionGraph for session {}", session_id);
         }
         Ok(resp) => {
+            let hint = if matches!(resp.status().as_u16(), 401 | 403) {
+                " (Farga rejected the write: is FARGA_AUTH_TOKEN set and valid?)"
+            } else {
+                ""
+            };
             tracing::warn!(
-                "farga: PUT {} returned {} (non-fatal)",
+                "farga: PUT {} returned {}{} (non-fatal)",
                 url,
-                resp.status()
+                resp.status(),
+                hint
             );
         }
         Err(e) => {
@@ -326,7 +355,7 @@ mod tests {
         let started = std::time::Instant::now();
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            save_graph_with(&client, &url, "s1", &SessionGraph::new("s1")),
+            save_graph_with(&client, None, &url, "s1", &SessionGraph::new("s1")),
         ).await.expect("save_graph must return on its own, not hang");
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
         assert!(buf.text().to_lowercase().contains("timed out"), "log: {}", buf.text());
@@ -345,5 +374,99 @@ mod tests {
         assert!(got.is_none());
         assert!(buf.text().to_lowercase().contains("timed out"), "log: {}", buf.text());
         server.abort();
+    }
+
+    // ── bearer auth (#54) ────────────────────────────────────────────────────
+
+    /// Mock Farga: accepts one request, records its raw head (request line + headers),
+    /// answers 204, and returns the head through the channel.
+    async fn mock_farga() -> (String, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut sock, _) = l.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let (head_end, content_len) = loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                    let cl = head.lines()
+                        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    break (pos + 4, cl);
+                }
+                if n == 0 { break (buf.len(), 0); }
+            };
+            while buf.len() < head_end + content_len {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 { break; }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let head = String::from_utf8_lossy(&buf[..head_end.min(buf.len())]).into_owned();
+            let _ = sock.write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n").await;
+            let _ = tx.send(head);
+        });
+        (url, rx)
+    }
+
+    fn quick_client() -> reqwest::Client {
+        client_with(std::time::Duration::from_secs(2), std::time::Duration::from_secs(5))
+    }
+
+    #[tokio::test]
+    async fn put_sends_bearer_header_when_token_set() {
+        let (url, head_rx) = mock_farga().await;
+        save_graph_with(&quick_client(), Some("s3cret-value"), &url, "s1", &SessionGraph::new("s1")).await;
+        let head = head_rx.await.unwrap().to_lowercase();
+        assert!(head.starts_with("put /kv/graphs/s1 "), "head: {head}");
+        assert!(head.contains("authorization: bearer s3cret-value"), "head: {head}");
+    }
+
+    #[tokio::test]
+    async fn put_trims_token() {
+        let (url, head_rx) = mock_farga().await;
+        save_graph_with(&quick_client(), Some("abc\n"), &url, "s1", &SessionGraph::new("s1")).await;
+        let head = head_rx.await.unwrap().to_lowercase();
+        assert!(head.contains("authorization: bearer abc\r\n"), "head: {head}");
+    }
+
+    #[tokio::test]
+    async fn put_sends_no_authorization_header_when_unset_or_blank() {
+        for token in [None, Some(""), Some("  \n")] {
+            let (url, head_rx) = mock_farga().await;
+            save_graph_with(&quick_client(), token, &url, "s1", &SessionGraph::new("s1")).await;
+            let head = head_rx.await.unwrap().to_lowercase();
+            assert!(!head.contains("authorization"), "token {token:?} sent a header: {head}");
+        }
+    }
+
+    #[test]
+    fn token_header_is_sensitive_and_absent_from_debug() {
+        let req = authorize(reqwest::Client::new().put("http://farga.invalid/kv/graphs/s1"), Some("s3cret-value"))
+            .build().unwrap();
+        let h = req.headers().get("authorization").expect("authorization header");
+        assert!(h.is_sensitive());
+        assert!(!format!("{req:?}").contains("s3cret-value"), "token leaked into Debug output");
+    }
+
+    #[tokio::test]
+    async fn token_never_appears_in_logs_on_failure() {
+        let (buf, _guard) = capture_logs();
+        save_graph_with(&quick_client(), Some("s3cret-value"), &closed_port_url(), "s1", &SessionGraph::new("s1")).await;
+        let log = buf.text();
+        assert!(log.contains("farga: PUT"), "log: {log}");
+        assert!(!log.contains("s3cret-value"), "token leaked into log: {log}");
+    }
+
+    #[test]
+    fn clean_token_rules() {
+        assert_eq!(clean_token(None), None);
+        assert_eq!(clean_token(Some("")), None);
+        assert_eq!(clean_token(Some(" \n")), None);
+        assert_eq!(clean_token(Some(" t \n")), Some("t".to_string()));
     }
 }
